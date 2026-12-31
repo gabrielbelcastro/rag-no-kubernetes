@@ -84,6 +84,27 @@ def test_config_and_secret_references_exist(objects):
                 assert source["configMapRef"]["name"] in configmaps, name
             else:
                 assert source["secretRef"]["name"] in {"postgres", "anthropic"}, name
+    for owner, pod in pod_specs(objects).items():
+        for volume in pod.get("volumes", []):
+            assert volume.get("configMap", {}).get("name") in configmaps | {None}, owner
+
+
+def test_the_api_never_receives_the_password_of_the_database_owner(objects):
+    api = pod_specs(objects)["Deployment/rag-api"]["containers"][0]
+    secrets = {s["secretRef"]["name"] for s in api["envFrom"] if "secretRef" in s}
+    secrets |= {e["valueFrom"]["secretKeyRef"]["name"] for e in api["env"] if "valueFrom" in e}
+    assert "postgres-reader" in secrets and "postgres" not in secrets
+
+
+def test_only_the_api_and_the_job_reach_the_database(objects):
+    policy = find(objects, "NetworkPolicy", "postgres")["spec"]
+    labels = {o["spec"]["template"]["metadata"]["labels"]["app"] for o in objects
+              if o["kind"] in ("Deployment", "Job")}  # fmt: skip
+    [rule] = policy["ingress"]
+    [source] = rule["from"]
+    [expression] = source["podSelector"]["matchExpressions"]
+    assert policy["podSelector"]["matchLabels"] == {"app": "postgres"}
+    assert set(expression["values"]) == labels == {"rag-api", "load-regulation"}
 
 
 def test_no_secret_is_versioned(objects):

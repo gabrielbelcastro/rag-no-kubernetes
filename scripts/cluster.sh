@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The cluster test, one function per claim in the README. ci.yml runs them in this order.
-#   scripts/cluster.sh <build|deploy|ask|lose-a-replica|update|bad-release|lose-the-database|memory>
+#   scripts/cluster.sh <build|deploy|ask|database-access|lose-a-replica|update|bad-release|lose-the-database|memory>
 # It only ever talks to the kind cluster below, never to the current kubectl context.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -35,10 +35,14 @@ build() {
 
 deploy() {
   k apply -f k8s/base/namespace.yaml
-  # The password is born here, goes in through stdin and is never printed or written to a file.
+  # The passwords are born here, go in through stdin and are never printed or written to a file.
   if ! k get secret postgres >/dev/null 2>&1; then
     printf 'POSTGRES_USER=rag\nPOSTGRES_DB=rag\nPOSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" |
       k create secret generic postgres --from-env-file=/dev/stdin
+  fi
+  if ! k get secret postgres-reader >/dev/null 2>&1; then
+    printf 'READER_PASSWORD=%s\n' "$(openssl rand -hex 24)" |
+      k create secret generic postgres-reader --from-env-file=/dev/stdin
   fi
   k apply -k k8s/overlays/kind --dry-run=server
   k apply -k k8s/overlays/kind
@@ -55,6 +59,49 @@ ask() {
     -d '{"question": "Quantos quilos posso levar na bagagem de mão?"}')
   echo "$answer"
   python3 -c 'import json,sys; assert "Art. 14" in json.loads(sys.argv[1])["citations"]' "$answer"
+}
+
+database-access() {
+  # The role: the API reads and is refused everything else.
+  k exec deployment/rag-api -- python -c '
+import os, psycopg
+conn = psycopg.connect(os.environ["DATABASE_URL"].replace("+psycopg", ""), autocommit=True)
+print("rows it can read:", conn.execute("SELECT count(*) FROM res400_minilm").fetchone()[0])
+for sql in ("DELETE FROM res400_minilm", "DROP TABLE res400_minilm", "CREATE TABLE mine (i int)",
+            "COPY res400_minilm FROM PROGRAM $$id$$"):
+    try:
+        conn.execute(sql)
+    except psycopg.errors.InsufficientPrivilege:
+        print("refused:", sql)
+    else:
+        raise SystemExit("accepted: " + sql)'
+  # The network: the same Pod gets in with the label of the Job and is refused with another one.
+  # The first half matters: without it, a broken Pod would look like a refusal.
+  [ "$(knock load-regulation)" = 0 ]
+  [ "$(knock stranger)" = 2 ]
+  echo "network: load-regulation reached PostgreSQL, stranger did not"
+}
+knock() { # what pg_isready returns in a new Pod with this app label: 0 answered, 2 no answer
+  local image
+  image=$(k get statefulset postgres -o jsonpath='{.spec.template.spec.containers[0].image}')
+  k apply -f - >&2 <<YAML
+apiVersion: v1
+kind: Pod
+metadata: {name: knock-$1, labels: {app: $1}}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 999, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: knock
+      image: $image
+      command: [sh, -c, 'for i in 1 2 3 4 5; do pg_isready -q -h postgres -t 3; code=\$?; [ \$code = 0 ] && break; sleep 1; done; echo \$code']
+      resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 100m, memory: 32Mi}}
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+YAML
+  k wait --for=jsonpath='{.status.phase}'=Succeeded "pod/knock-$1" --timeout=60s >&2
+  k logs "knock-$1"
+  k delete pod "knock-$1" >&2
 }
 
 lose-a-replica() {
