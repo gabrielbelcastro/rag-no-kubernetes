@@ -16,6 +16,9 @@ configMapGenerator:
     literals:
       - APRAG_LLM_BACKEND=fake
       - RAG_TOP_K=5
+  - name: postgres-init
+    files:
+      - reader.sql
 images:
   - name: rag-api
     newTag: v1

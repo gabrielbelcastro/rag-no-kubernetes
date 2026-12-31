@@ -49,6 +49,8 @@ jobs:
         run: scripts/cluster.sh deploy
       - name: Ask a question
         run: scripts/cluster.sh ask
+      - name: The API can only read, and strangers cannot reach the database
+        run: scripts/cluster.sh database-access
       - name: Lose a replica, under traffic
         run: scripts/cluster.sh lose-a-replica
       - name: Update to v2, under traffic

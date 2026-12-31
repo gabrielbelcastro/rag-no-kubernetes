@@ -26,7 +26,7 @@ flowchart LR
         P --- V[[volume 1 Gi]]
         J[Job load-regulation<br/>74 chunks, once] --> P
         C[/ConfigMap/] -.-> A1 & A2
-        X[/Secret/] -.-> A1 & A2 & P & J
+        X[/Secrets/] -.-> A1 & A2 & P & J
     end
 ```
 
@@ -41,7 +41,8 @@ adds the API ([src/rag_api](src/rag_api)), the image and the manifests ([k8s](k8
 | `maxUnavailable: 0`, `preStop: sleep 5` | a new Pod is ready before an old one leaves, and the old one keeps answering for 5 more seconds, time for the node to stop sending it connections |
 | embedding model inside the image (MiniLM, Apache-2.0) | a new Pod starts without downloading anything. The original repository measured EmbeddingGemma as better (hit@5 0.97 against 0.77); it is five times bigger and has its own licence terms |
 | fake language model by default | the tests need no key and cost nothing. In the cluster the vector search is real; the two model steps, grading the excerpts and writing the answer, are fake. `k8s/overlays/claude` is meant to switch to Claude, but CI only validates its manifests: it was never deployed |
-| Secret created by the script, never in git | random password on each cluster |
+| Secrets created by the script, never in git | random passwords on each cluster |
+| the API has its own database role, read-only | a flaw in the API cannot erase the regulation or run commands on the database. Only the Job holds the owner's password, and a NetworkPolicy refuses every other Pod |
 
 ## The cluster test
 
@@ -51,6 +52,7 @@ adds the API ([src/rag_api](src/rag_api)), the image and the manifests ([k8s](k8
 | step | what has to happen |
 |---|---|
 | deploy, ask | the Job completes and the answer about hand luggage cites Art. 14 |
+| database access | the API reads, and is refused DELETE, DROP, CREATE and COPY FROM PROGRAM; a Pod with another label cannot reach PostgreSQL |
 | lose a replica | a Pod is deleted under traffic: zero failed questions |
 | update to v2 | under traffic, until the last old Pod is gone: zero failed questions, v2 answering at the end |
 | bad release | v3 runs and passes liveness, but looks for a schema that does not exist. Readiness holds it back, only v2 answers, `rollout undo` restores it: zero failed questions |
@@ -94,8 +96,6 @@ nothing. It compares only the number of chunks: a new text with the same count n
   managed database or an operator.
 - **Losing a node.** The cluster has one, so spreading the replicas cannot be tested here. A
   PodDisruptionBudget is also left out.
-- **Least privilege in the database.** The API connects as the PostgreSQL superuser, and no
-  NetworkPolicy limits who reaches port 5432. In production the API would get a read-only user.
 - **Ingress, TLS, authentication, autoscaling, metrics.**
 - **Secret encryption.** A Secret is only base64; production needs encryption at rest or an external vault.
 

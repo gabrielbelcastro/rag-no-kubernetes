@@ -49,11 +49,13 @@ spec:
           envFrom:
             - configMapRef:
                 name: rag-api
-            - secretRef:
-                name: postgres
           env:
+            # A role that can only read (reader.sql). The owner's password never enters this Pod.
+            - name: READER_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: postgres-reader, key: READER_PASSWORD}
             - name: DATABASE_URL
-              value: postgresql+psycopg://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@postgres:5432/$(POSTGRES_DB)?connect_timeout=2
+              value: postgresql+psycopg://rag_reader:$(READER_PASSWORD)@postgres:5432/rag?connect_timeout=2
           # The port opens only after the embedding model is loaded. Until this passes, the
           # other two probes wait, so a slow start is not mistaken for a hang.
           startupProbe:
