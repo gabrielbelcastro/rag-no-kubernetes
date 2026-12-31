@@ -1,0 +1,43 @@
+[project]
+name = "rag-api"
+version = "0.1.0"
+description = "HTTP API and Kubernetes manifests for the air-passenger-rights-rag agent"
+readme = "README.md"
+authors = [{ name = "Gabriel Belcastro" }]
+requires-python = ">=3.12,<3.14"
+license = "MIT"
+dependencies = [
+    "aprag",
+    "fastapi>=0.170.9",
+    "uvicorn>=0.58.0",
+]
+
+# The agent is a dependency, pinned to a published commit. Nothing from it is copied here.
+[tool.uv.sources]
+aprag = { url = "https://github.com/gabrielbelcastro/air-passenger-rights-rag/archive/5db7282de68985a686737192767b7f2e9fe10eee.tar.gz" }
+
+[build-system]
+requires = ["uv_build>=0.10.4,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "rag_api"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "kubernetes-validate>=1.37.0",
+    "pytest>=9.2.0",
+    "pyyaml>=6.0.5",
+    "ruff>=0.17.8",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

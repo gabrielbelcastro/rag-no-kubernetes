@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rag
+  labels:
+    # The API server refuses any Pod here that runs as root or asks for extra privileges.
+    pod-security.kubernetes.io/enforce: restricted

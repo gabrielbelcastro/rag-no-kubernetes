@@ -1,0 +1,4 @@
+# A release that starts, passes liveness and still cannot answer: it looks for its tables in a
+# schema that nobody created, as if the code had shipped before its migration.
+FROM rag-api:v2
+ENV APP_VERSION=v3-bad PGOPTIONS="-c search_path=schema_v3"

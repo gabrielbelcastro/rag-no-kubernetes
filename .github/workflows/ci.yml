@@ -1,0 +1,65 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: API tests
+        run: uv run pytest -q tests/test_api.py tests/test_under_traffic.py
+      - name: Manifests against the Kubernetes schemas
+        run: |
+          kubectl version --client
+          uv run pytest -v tests/test_manifests.py
+
+  cluster:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Create the kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          kubectl_version: v1.37.1
+          cluster_name: rag
+          config: ci/kind.yaml
+      - name: Build v1, v2 and a bad v3, and load them into the node
+        run: scripts/cluster.sh build
+      - name: Deploy everything
+        run: scripts/cluster.sh deploy
+      - name: Ask a question
+        run: scripts/cluster.sh ask
+      - name: Lose a replica, under traffic
+        run: scripts/cluster.sh lose-a-replica
+      - name: Update to v2, under traffic
+        run: scripts/cluster.sh update
+      - name: Ship a bad release and undo it, under traffic
+        run: scripts/cluster.sh bad-release
+      - name: Lose the database Pod and keep the data
+        run: scripts/cluster.sh lose-the-database
+      - name: What the cluster looked like
+        if: always()
+        run: |
+          kubectl -n rag get all,pvc -o wide || true
+          kubectl -n rag get events --sort-by=.lastTimestamp | tail -60 || true
+          kubectl -n rag logs -l app=rag-api --tail=40 --prefix || true

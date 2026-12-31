@@ -1,0 +1,21 @@
+# Real answers, written by Claude. Spends API credit. Needs a Secret named "anthropic" with the
+# key ANTHROPIC_API_KEY, created by hand; without it the new Pods do not start.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: rag
+resources:
+  - ../kind
+configMapGenerator:
+  - name: rag-api
+    behavior: merge
+    literals:
+      - APRAG_LLM_BACKEND=api
+      - APRAG_MODEL=claude-haiku-5-5
+patches:
+  - target: {kind: Deployment, name: rag-api}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/envFrom/-
+        value:
+          secretRef:
+            name: anthropic

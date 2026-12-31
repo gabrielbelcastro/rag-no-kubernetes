@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: rag
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - load-job.yaml
+  - api.yaml
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: air-passenger-rights-rag
+# The generated name ends in a hash of the content: changing a value creates a new ConfigMap and
+# rolls the Deployment, and undoing the rollout brings the old values back too.
+configMapGenerator:
+  - name: rag-api
+    literals:
+      - APRAG_LLM_BACKEND=fake
+      - RAG_TOP_K=5
+images:
+  - name: rag-api
+    newTag: v1
