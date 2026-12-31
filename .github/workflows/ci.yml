@@ -62,4 +62,5 @@ jobs:
         run: |
           kubectl -n rag get all,pvc -o wide || true
           kubectl -n rag get events --sort-by=.lastTimestamp | tail -60 || true
+          kubectl -n rag logs -l app=load-regulation --all-containers --tail=40 --prefix || true
           kubectl -n rag logs -l app=rag-api --tail=40 --prefix || true

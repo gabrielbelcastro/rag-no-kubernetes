@@ -118,3 +118,9 @@ def test_update_never_goes_below_the_desired_replicas(objects):
     # Liveness must not depend on the database; readiness must.
     assert api["livenessProbe"]["httpGet"]["path"] == "/healthz"
     assert api["readinessProbe"]["httpGet"]["path"] == "/readyz"
+
+
+def test_waiting_for_postgres_names_the_user(objects):
+    # The API's uid has no name in the postgres image, and pg_isready never connects without one.
+    init = find(objects, "Job", "load-regulation")["spec"]["template"]["spec"]["initContainers"][0]
+    assert "PGUSER" in {e["name"] for e in init.get("env", [])}
