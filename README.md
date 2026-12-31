@@ -7,11 +7,10 @@ updates without downtime and rollback.
 
 > 🇧🇷 [Resumo em português](#resumo-em-português) no fim da página.
 
-> **Status: not tested on a cluster yet.** The API tests and the manifest checks pass. A first
-> run of the image with plain Docker showed that the load step could not read the regulation file; the
-> Dockerfile is fixed, but the image has not been rebuilt since. The cluster test below runs on the
-> first push.
-> It uses a disposable [kind](https://kind.sigs.k8s.io) cluster with one node: a test, not production.
+[![ci](https://github.com/gabrielbelcastro/rag-no-kubernetes/actions/workflows/ci.yml/badge.svg)](https://github.com/gabrielbelcastro/rag-no-kubernetes/actions/workflows/ci.yml)
+
+> **Tested on every push** in a disposable [kind](https://kind.sigs.k8s.io) cluster with one node,
+> inside GitHub Actions, with a fake language model. It is a test cluster, not production.
 
 ## Design
 
@@ -57,7 +56,15 @@ adds the API ([src/rag_api](src/rag_api)), the image and the manifests ([k8s](k8
 | lose the database Pod | questions fail while it is away (single replica); the data survives in the volume and the API recovers without a restart |
 
 "Under traffic" is [scripts/under_traffic.py](scripts/under_traffic.py): four clients asking
-non-stop, a new connection each time, no retries. One failure fails the build.
+non-stop, a new connection each time, no retries. One failure fails the build. On 31 December 2026
+(commit `599abb6`) the three steps answered 618, 1,247 and 3,403 questions, with zero failures.
+
+Running it found what the static checks could not:
+
+- The container that waits for PostgreSQL never connected: `pg_isready` ran as a uid with no name in
+  that image. It now receives `PGUSER`.
+- The load step could not read the regulation: `ADD --chmod` also applied to the folder it created.
+- The memory request was 512Mi and the API uses about 750 MB with the embedding model loaded. It is 768Mi now.
 
 ## Run it
 
@@ -102,5 +109,5 @@ Coloca no Kubernetes o agente de RAG sobre a Resolução ANAC nº 400/2016: API 
 PostgreSQL com pgvector e volume, Job de carga, ConfigMap, Secret, verificações de saúde, limites de
 CPU e memória, atualização sem queda e volta de versão. O fluxo do GitHub Actions cria um cluster
 `kind` descartável, derruba uma réplica, publica uma versão ruim e desfaz, com perguntas chegando o
-tempo todo; uma pergunta sem resposta reprova. **Ainda não testado num cluster**, e o `kind` é teste,
-não produção.
+tempo todo; uma pergunta sem resposta reprova. Roda a cada push, com modelo de linguagem falso. O
+`kind` é cluster de teste, não produção.

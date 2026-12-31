@@ -12,7 +12,8 @@ RUN uv sync --locked --no-dev --no-editable --no-cache
 # The embedding model ships inside the image, so a new Pod starts without calling Hugging Face.
 FROM deps AS model
 ENV FASTEMBED_CACHE_PATH=/models
-RUN /app/.venv/bin/python -c "from aprag.embeddings import FastEmbedEmbeddings; FastEmbedEmbeddings('minilm')"
+RUN /app/.venv/bin/python -c "from aprag.embeddings import FastEmbedEmbeddings; FastEmbedEmbeddings('minilm')" \
+    && chmod -R a+rX /models
 
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 RUN useradd --uid 10001 --no-create-home app

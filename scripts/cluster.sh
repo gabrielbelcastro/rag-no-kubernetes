@@ -77,6 +77,8 @@ lose-the-database() {
   # One replica: questions fail while it is away. What this proves is that the data stays in the
   # volume and that the API comes back without being restarted.
   local before after
+  # A Pod of the previous release may still be shutting down: wait, or it would count as "before".
+  timeout 60 bash -c 'until [ "$(k get pods -l app=rag-api -o name | wc -l)" -eq 2 ]; do sleep 1; done'
   before=$(k get pods -l app=rag-api -o jsonpath='{.items[*].metadata.name} {.items[*].status.containerStatuses[0].restartCount}')
   k delete pod postgres-0
   k rollout status statefulset/postgres --timeout=120s
