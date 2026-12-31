@@ -7,8 +7,10 @@ updates without downtime and rollback.
 
 > 🇧🇷 [Resumo em português](#resumo-em-português) no fim da página.
 
-> **Status: not tested on a cluster yet.** The API tests and the manifest checks pass, and the image
-> was exercised with plain Docker. The cluster test below is written and runs on the first push.
+> **Status: not tested on a cluster yet.** The API tests and the manifest checks pass. A first
+> run of the image with plain Docker showed that the load step could not read the regulation file; the
+> Dockerfile is fixed, but the image has not been rebuilt since. The cluster test below runs on the
+> first push.
 > It uses a disposable [kind](https://kind.sigs.k8s.io) cluster with one node: a test, not production.
 
 ## Design

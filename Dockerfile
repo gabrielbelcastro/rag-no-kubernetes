@@ -19,16 +19,17 @@ RUN useradd --uid 10001 --no-create-home app
 WORKDIR /app
 COPY --from=model /models /models
 # The regulation comes from the agent's repository, same commit as the dependency, checked by hash.
+# It goes into a folder that already exists: ADD applies --chmod to the folders it creates too.
 ADD --chmod=444 --checksum=sha256:00ecc7dbcc7464956d38286389a32b44ea5c69abd8360d8914699536583b689e \
     https://raw.githubusercontent.com/gabrielbelcastro/air-passenger-rights-rag/5db7282de68985a686737192767b7f2e9fe10eee/data/res400_compilado.txt \
-    /data/res400_compilado.txt
+    /app/res400_compilado.txt
 COPY --from=deps /app/.venv /app/.venv
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     APRAG_EMBED=minilm \
     FASTEMBED_CACHE_PATH=/models \
     HF_HUB_OFFLINE=1 \
-    CORPUS_PATH=/data/res400_compilado.txt
+    CORPUS_PATH=/app/res400_compilado.txt
 USER 10001
 EXPOSE 8000
 CMD ["uvicorn", "--factory", "rag_api.main:create_app", "--host", "0.0.0.0", "--port", "8000"]

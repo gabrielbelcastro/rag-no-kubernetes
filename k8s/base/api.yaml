@@ -75,7 +75,7 @@ spec:
               # Keeps answering while the node stops sending new connections to this Pod.
               sleep: {seconds: 5}
           resources:
-            requests: {cpu: 250m, memory: 512Mi}
+            requests: {cpu: 250m, memory: 768Mi}
             limits: {cpu: "1", memory: 1Gi}
           securityContext:
             allowPrivilegeEscalation: false
