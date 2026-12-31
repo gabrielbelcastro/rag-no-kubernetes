@@ -1,5 +1,8 @@
 """API behaviour with a fake store and the fake model (no network, no database)."""
 
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import psycopg
@@ -40,7 +43,7 @@ class FakeStore:
 
 
 def client(store):
-    return TestClient(create_app(store, FakeLLM()))
+    return TestClient(create_app(store, FakeLLM(), corpus_size=74))
 
 
 def test_ask_answers_with_the_article_that_was_retrieved(monkeypatch):
@@ -66,11 +69,32 @@ def test_ask_rejects_bad_input(payload):
         assert c.post("/ask", json=payload).status_code == 422
 
 
-def test_ready_only_when_the_regulation_is_loaded():
-    with client(FakeStore()) as c:
-        assert c.get("/readyz").status_code == 200
-    with client(FakeStore(count=0)) as c:
-        assert c.get("/readyz").status_code == 503
+@pytest.mark.parametrize(("count", "status"), [(74, 200), (73, 503), (0, 503)])
+def test_ready_only_when_the_whole_regulation_is_loaded(count, status):
+    with client(FakeStore(count)) as c:
+        assert c.get("/readyz").status_code == status
+
+
+def test_a_pile_of_slow_questions_does_not_look_like_a_hang():
+    release, waiting = threading.Event(), []
+
+    class Slow(FakeStore):
+        def search(self, *args, **kwargs):
+            waiting.append(1)
+            release.wait(30)
+            return super().search(*args, **kwargs)
+
+    with client(Slow()) as c, ThreadPoolExecutor(50) as pool:
+        for _ in range(45):  # FastAPI answers "def" routes with 40 threads
+            pool.submit(c.post, "/ask", json={"question": "Quantos quilos?"})
+        try:
+            deadline = time.monotonic() + 20
+            while len(waiting) < 40 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert len(waiting) == 40
+            assert pool.submit(c.get, "/healthz").result(timeout=5).status_code == 200
+        finally:
+            release.set()
 
 
 def test_database_down_removes_the_pod_from_traffic_but_does_not_restart_it():

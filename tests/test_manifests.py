@@ -4,6 +4,7 @@ First against the official Kubernetes schemas (strict: an unknown field is an er
 links between objects, which a schema cannot see. A cluster is still the real test: ci.yml.
 """
 
+import copy
 import shutil
 import subprocess
 from pathlib import Path
@@ -52,8 +53,9 @@ def test_schema(objects):
 
 
 def test_schema_check_catches_a_typo(objects):
-    broken = find(objects, "Deployment", "rag-api") | {"spec": {"replica": 2}}
-    with pytest.raises(kubernetes_validate.ValidationError):
+    broken = copy.deepcopy(find(objects, "Deployment", "rag-api"))
+    broken["spec"]["replica"] = 2
+    with pytest.raises(kubernetes_validate.ValidationError, match="'replica' was unexpected"):
         kubernetes_validate.validate(broken, KUBERNETES, strict=True)
 
 

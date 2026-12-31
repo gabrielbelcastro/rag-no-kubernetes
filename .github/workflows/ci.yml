@@ -57,6 +57,8 @@ jobs:
         run: scripts/cluster.sh bad-release
       - name: Lose the database Pod and keep the data
         run: scripts/cluster.sh lose-the-database
+      - name: Memory each Pod really used
+        run: scripts/cluster.sh memory
       - name: What the cluster looked like
         if: always()
         run: |
