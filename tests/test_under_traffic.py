@@ -54,3 +54,20 @@ def test_one_failure_among_many_is_counted(server):
 def test_the_exit_code_of_the_command_is_reported(server):
     result = under_traffic.run(server[1], [sys.executable, "-c", "raise SystemExit(7)"], margin_s=0.1)
     assert result["command_exit_code"] == 7
+
+
+@pytest.mark.parametrize(
+    ("change", "only_version", "ok"),
+    [
+        ({}, None, True),
+        ({}, "v2", True),
+        ({"failed": 1}, None, False),
+        ({"answered": 0}, None, False),
+        ({"command_exit_code": 1}, None, False),
+        ({"by_version": {"v2": 9, "v3-bad": 1}}, "v2", False),
+        ({"by_version": {"v2": 9, "v3-bad": 1}}, None, True),
+    ],
+)
+def test_verdict(change, only_version, ok):
+    good = {"failed": 0, "answered": 10, "command_exit_code": 0, "by_version": {"v2": 10}}
+    assert under_traffic.passed(good | change, only_version) is ok

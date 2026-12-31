@@ -2,6 +2,7 @@
 
     python scripts/under_traffic.py -- kubectl -n rag delete pod rag-api-xyz
 
+With --only-version v2, an answer from any other version also fails.
 No retries: every question opens a new connection, so a gap of a few milliseconds shows up.
 """
 
@@ -69,14 +70,24 @@ def run(url: str, command: list[str], workers: int = 4, margin_s: float = 3.0) -
     }
 
 
+def passed(result: dict, only_version: str | None = None) -> bool:
+    return (
+        result["failed"] == 0
+        and result["answered"] > 0
+        and result["command_exit_code"] == 0
+        and (only_version is None or set(result["by_version"]) == {only_version})
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8080")
+    parser.add_argument("--only-version")
     parser.add_argument("command", nargs="+")
     args = parser.parse_args()
     result = run(args.url, args.command)
     print(json.dumps(result, indent=2, ensure_ascii=False))
-    return int(result["failed"] > 0 or result["answered"] == 0 or result["command_exit_code"] != 0)
+    return int(not passed(result, args.only_version))
 
 
 if __name__ == "__main__":

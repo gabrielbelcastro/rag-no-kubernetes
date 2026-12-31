@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The cluster test, one function per claim in the README. ci.yml runs them in this order.
-#   scripts/cluster.sh <build|deploy|ask|lose-a-replica|update|bad-release|lose-the-database>
+#   scripts/cluster.sh <build|deploy|ask|lose-a-replica|update|bad-release|lose-the-database|memory>
 # It only ever talks to the kind cluster below, never to the current kubectl context.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -8,7 +8,19 @@ cd "$(dirname "$0")/.."
 CLUSTER=${CLUSTER:-rag}
 k() { kubectl --context "kind-$CLUSTER" -n rag "$@"; }
 export -f k; export CLUSTER
-under_traffic() { python3 scripts/under_traffic.py -- "$@"; }
+# "rollout status" returns while the last old Pod is still shutting down: wait until it is gone.
+only_two_pods() {
+  timeout 60 bash -c 'until [ "$(k get pods -l app=rag-api -o name | wc -l)" -eq 2 ]; do sleep 1; done'
+}
+api_pods_and_restarts() {
+  k get pods -l app=rag-api -o jsonpath='{.items[*].metadata.name} {.items[*].status.containerStatuses[0].restartCount}'
+}
+status_inside() { # HTTP status of a path, asked from inside one Pod
+  k exec "$1" -- python -c 'import http.client, sys
+c = http.client.HTTPConnection("127.0.0.1", 8000, timeout=10)
+c.request("GET", sys.argv[1]); print(c.getresponse().status)' "$2"
+}
+under_traffic() { python3 scripts/under_traffic.py "$@"; }
 image_in_use() { k get deployment rag-api -o jsonpath='{.spec.template.spec.containers[0].image}'; }
 
 build() {
@@ -39,7 +51,7 @@ deploy() {
 
 ask() {
   local answer
-  answer=$(curl -fsS -X POST http://127.0.0.1:8080/ask -H 'Content-Type: application/json' \
+  answer=$(curl -fsS -m 15 -X POST http://127.0.0.1:8080/ask -H 'Content-Type: application/json' \
     -d '{"question": "Quantos quilos posso levar na bagagem de mão?"}')
   echo "$answer"
   python3 -c 'import json,sys; assert "Art. 14" in json.loads(sys.argv[1])["citations"]' "$answer"
@@ -49,44 +61,75 @@ lose-a-replica() {
   local pod
   pod=$(k get pods -l app=rag-api -o jsonpath='{.items[0].metadata.name}')
   echo "deleting $pod"
-  under_traffic bash -c "k delete pod $pod && k rollout status deployment/rag-api --timeout=120s"
+  under_traffic -- bash -c "k delete pod $pod && k rollout status deployment/rag-api --timeout=120s"
 }
 
 update() {
-  under_traffic bash -c "k set image deployment/rag-api api=rag-api:v2 &&
-    k rollout status deployment/rag-api --timeout=180s"
+  under_traffic -- scripts/cluster.sh _update
   ask | grep '"version":"v2"'
+}
+_update() {
+  k set image deployment/rag-api api=rag-api:v2
+  k rollout status deployment/rag-api --timeout=180s
+  only_two_pods
 }
 
 bad-release() {
   # The rollout must get stuck, with v2 still answering, and the undo must bring v2 back.
-  under_traffic bash -c '
-    k set image deployment/rag-api api=rag-api:v3-bad
-    if k rollout status deployment/rag-api --timeout=60s; then
-      echo "the bad release was accepted"; exit 1
-    fi
-    k get pods -l app=rag-api
-    k rollout undo deployment/rag-api
-    k rollout status deployment/rag-api --timeout=120s'
+  under_traffic --only-version v2 -- scripts/cluster.sh _bad-release
   [ "$(image_in_use)" = rag-api:v2 ]
   k rollout history deployment/rag-api
   ask | grep '"version":"v2"'
 }
+_bad-release() {
+  local bad state
+  k set image deployment/rag-api api=rag-api:v3-bad
+  if k rollout status deployment/rag-api --timeout=60s; then
+    echo "the bad release was accepted"; return 1
+  fi
+  k get pods -l app=rag-api
+  # Stuck for the right reason: v3 is running and alive, and it is readiness that holds it back.
+  # A Pod that could not be scheduled, pulled or started would also stall, and must not pass.
+  bad=$(k get pods -l app=rag-api -o jsonpath='{.items[?(@.spec.containers[0].image=="rag-api:v3-bad")].metadata.name}')
+  state=$(k get pod "$bad" -o jsonpath='{.status.containerStatuses[0].started} {.status.containerStatuses[0].ready} {.status.containerStatuses[0].restartCount}')
+  echo "$bad: started, ready, restarts: $state"
+  [ "$state" = "true false 0" ]
+  [ "$(status_inside "$bad" /healthz) $(status_inside "$bad" /readyz)" = "200 503" ]
+  k rollout undo deployment/rag-api
+  k rollout status deployment/rag-api --timeout=120s
+  only_two_pods
+}
 
 lose-the-database() {
-  # One replica: questions fail while it is away. What this proves is that the data stays in the
-  # volume and that the API comes back without being restarted.
-  local before after
-  # A Pod of the previous release may still be shutting down: wait, or it would count as "before".
-  timeout 60 bash -c 'until [ "$(k get pods -l app=rag-api -o name | wc -l)" -eq 2 ]; do sleep 1; done'
-  before=$(k get pods -l app=rag-api -o jsonpath='{.items[*].metadata.name} {.items[*].status.containerStatuses[0].restartCount}')
-  k delete pod postgres-0
+  # One replica: questions fail while it is away. It stays away longer than the 30 s that liveness
+  # tolerates, so an API that depended on the database to stay alive would be restarted here.
+  local before after pod
+  only_two_pods
+  before=$(api_pods_and_restarts)
+  k scale statefulset/postgres --replicas=0
+  k wait --for=delete pod/postgres-0 --timeout=60s
+  k wait --for=condition=ready=false pod -l app=rag-api --timeout=60s
+  if ask; then echo "answered without a database"; return 1; fi
+  sleep 45
+  k scale statefulset/postgres --replicas=1
   k rollout status statefulset/postgres --timeout=120s
   k wait --for=condition=ready pod -l app=rag-api --timeout=60s
   ask
-  after=$(k get pods -l app=rag-api -o jsonpath='{.items[*].metadata.name} {.items[*].status.containerStatuses[0].restartCount}')
+  for pod in $(k get pods -l app=rag-api -o jsonpath='{.items[*].metadata.name}'); do
+    [ "$(status_inside "$pod" /readyz)" = 200 ] # all the chunks are still in the volume
+  done
+  after=$(api_pods_and_restarts)
   echo "before: $before"; echo "after:  $after"
   [ "$before" = "$after" ]
+}
+
+memory() {
+  # Highest use since each container started, read from its own cgroup: no metrics-server needed.
+  # It includes the file cache the kernel can take back.
+  local pod
+  for pod in $(k get pods --field-selector=status.phase=Running -o name); do
+    echo "$pod: peak $(($(k exec "$pod" -- cat /sys/fs/cgroup/memory.peak) / 1048576)) MiB"
+  done
 }
 
 "$@"

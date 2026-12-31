@@ -55,10 +55,19 @@ spec:
               command: [sh, -c, 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
             periodSeconds: 5
             timeoutSeconds: 3
+          # Creating the database on a slow disk gets 5 minutes before liveness starts to count:
+          # a restart in the middle would leave a folder that looks initialized and is not.
+          startupProbe:
+            exec:
+              command: [sh, -c, 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"; [ $? -le 1 ]']
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          # Code 1 is "alive but refusing connections", as in crash recovery. Restarting it then
+          # would only start the recovery over.
           livenessProbe:
             exec:
-              command: [sh, -c, 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
-            initialDelaySeconds: 30
+              command: [sh, -c, 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"; [ $? -le 1 ]']
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 6

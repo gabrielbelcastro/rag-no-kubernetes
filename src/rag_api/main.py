@@ -9,7 +9,7 @@ from aprag.agent import build_agent, summarize_run
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from rag_api.runtime import make_model, make_store
+from rag_api.runtime import corpus_chunks, make_model, make_store
 
 log = logging.getLogger("uvicorn.error")
 
@@ -29,7 +29,7 @@ class Answer(BaseModel):
     pod: str
 
 
-def create_app(store=None, llm=None) -> FastAPI:
+def create_app(store=None, llm=None, corpus_size: int | None = None) -> FastAPI:
     version = os.getenv("APP_VERSION", "dev")
     parts = {}
 
@@ -40,29 +40,32 @@ def create_app(store=None, llm=None) -> FastAPI:
         parts["store"] = store or make_store()
         _ = parts["store"].embeddings
         parts["llm"] = llm or make_model()
+        parts["corpus_size"] = corpus_size or len(corpus_chunks())
         parts["agent"] = build_agent(parts["store"], parts["llm"], k=int(os.getenv("RAG_TOP_K", "5")))
         yield
 
     app = FastAPI(title="air-passenger-rights-rag", version=version, lifespan=lifespan)
 
     @app.get("/healthz")
-    def healthz():
+    async def healthz():
         """Liveness: the process answers. It ignores the database on purpose, because
-        restarting the API does not fix a database that is down."""
+        restarting the API does not fix a database that is down. ``async`` keeps it out of the
+        40 threads that /ask uses: a pile of slow questions must not look like a hang."""
         return {"status": "alive"}
 
     @app.get("/readyz")
     def readyz():
-        """Readiness: the regulation is loaded and can be searched."""
+        """Readiness: the whole regulation is loaded and can be searched. The load commits row
+        by row, so a table that is not empty may still be half full."""
         try:
             chunks = parts["store"].count()
-            if chunks:
+            if chunks >= parts["corpus_size"]:
                 _ = parts["store"].vectorstore  # opened once here, not by the first question
         except Exception as exc:
             log.warning("not ready: %s", type(exc).__name__)
             raise HTTPException(503, "database unavailable or regulation not loaded") from exc
-        if not chunks:
-            raise HTTPException(503, "regulation not loaded")
+        if chunks < parts["corpus_size"]:
+            raise HTTPException(503, f"regulation not loaded: {chunks} of {parts['corpus_size']} chunks")
         return {"status": "ready", "chunks": chunks}
 
     @app.post("/ask")
